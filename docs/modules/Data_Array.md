@@ -1,127 +1,96 @@
 # Data Array
 
+[← Back to README](../../README.md)
+
+**File:** `rtl/data_array.sv`
+
 ## Overview
 
-This module implements the **Data Array** for a shared Last-Level Cache (LLC).
+The Data Array stores the LLC's cache lines. It is a plain set-associative storage block: it does **no** tag comparison and makes **no** replacement decisions. The Tag Array decides which `(set, way)` to access, and the cache controller decides the operation.
 
-The Data Array is responsible for storing cache lines and supporting read, store, and cache line write operations.
+## Organization
 
-The module supports configurable cache geometry, including the number of sets, ways, and cache line size. It also supports byte-addressable updates within cache lines, allowing individual bytes, halfwords, and words to be modified without overwriting the entire cache line.
-
-## Architecture
-
-The Data Array is organized as a **set-associative storage structure**.
-
-Each entry contains a cache line consisting of `BLOCK_SIZE × 8` bits.
-
-The storage structure is defined as:
+```mermaid
+flowchart LR
+    subgraph DA["data_array[NUM_SETS][WAYS]"]
+        direction TB
+        subgraph S0["set 0"]
+            direction LR
+            W00["way 0<br/>BLOCK_SIZE×8 bits"]
+            W01["way 1"]
+            W02["…"]
+            W03["way WAYS-1"]
+        end
+        subgraph S1["set 1"]
+            direction LR
+            W10["way 0"]
+            W11["way 1"]
+            W12["…"]
+            W13["way WAYS-1"]
+        end
+        SN["… set NUM_SETS-1"]
+    end
+    IN["set_i, way_i"] --> DA
+    DA --> OUT["way_data_o"]
+```
 
 ```systemverilog
 logic [0:NUM_SETS-1][0:WAYS-1][(BLOCK_SIZE*8)-1:0] data_array;
 ```
 
-The array contains:
-- **Sets:** Groups of cache lines indexed by `set_i`.
-- **Ways:** Individual cache line locations within each set, selected by `way_i`.
-- **Cache Lines:** Fixed-size blocks of data containing `BLOCK_SIZE` bytes.
-
-The total storage capacity is:
-
 $$
-\text{Capacity (Bytes)} = \text{NUM\_SETS} \times \text{WAYS} \times \text{BLOCK\_SIZE}
+\text{Capacity (bytes)} = \text{NUM\_SETS} \times \text{WAYS} \times \text{BLOCK\_SIZE}
 $$
 
-## Key Architectural Features
+Because relocation can move a line into **any** set, the `(set, way)` used for an access comes from the Tag Array's pointer (`set_out`, `way_out`), not directly from the request address.
 
-### Set-Associative Organization
+## Behaviour
 
-The Data Array uses a two-dimensional set and way organization.
-
-Each memory access specifies:
-- `set_i`: Selects the target set.
-- `way_i`: Selects the cache line within the set.
-- `offset`: Selects the byte position within the cache line.
-
-The Data Array does not perform tag comparisons or replacement decisions. These operations are handled by the Tag Array and cache controller.
-
-### Byte-Addressable Store Operations
-
-The module supports modifying individual portions of a cache line without overwriting the remaining data.
-
-For store operations:
-
-1. The selected cache line is read into a temporary variable.
-2. The byte offset determines the location of the update.
-3. The store data is inserted into the selected portion of the cache line.
-4. The modified cache line is written back on the rising clock edge.
-
-The `funct3_i` input determines the width of the store operation.
-
-### Full Cache Line Writes
-
-The module supports writing an entire cache line through `cache_line_i`.
-
-This operation replaces the complete contents of the selected set and way.
-
-Full cache line writes can be used for:
-- Cache line insertion.
-- Cache refills.
-- Cache block relocation.
-
-### Read Operations
-
-The selected cache line is continuously available through `way_data_o`.
-
-```systemverilog
-assign way_data_o = data_array[set_i][way_i];
-```
-
-Reads are asynchronous, while writes are synchronous.
-
-The module outputs the entire cache line rather than extracting individual bytes or words.
-
-## Supported Operations
-
-| Operation | Description |
+| Aspect | Behaviour |
 |---|---|
-| `D_IDLE` | No operation |
-| `D_READ` | Read the selected cache line |
-| `D_STORE` | Modify a portion of the selected cache line |
-| `D_WRITE` | Overwrite the selected cache line with new data |
+| Read | Asynchronous. `way_data_o = data_array[set_i][way_i]` is always valid for the selected entry. |
+| Write | Synchronous, on the rising clock edge. |
+| Write width | Always a **full cache line** from `cache_line_i`. Stores and writebacks from the cores are whole-line operations. |
+| Output | The whole line. No word or byte selection is done here. |
+
+## Operations
+
+| `D_op` | Encoding | Description |
+|---|:---:|---|
+| `D_STORE` | `00` | Write `cache_line_i` to the selected entry (store or writeback hit) |
+| `D_WRITE` | `01` | Write `cache_line_i` to the selected entry (insert, relocation, buffer hit) |
+| `D_READ` | `10` | No write; the selected line is read on `way_data_o` |
+| `D_IDLE` | `11` | No operation |
 
 ## Interface
 
 ### Inputs
 
-| Signal | Description |
-|---|---|
-| `clk` | Clock signal |
-| `reset` | Reset input |
-| `set_i` | Target cache set |
-| `way_i` | Target cache way |
-| `offset` | Byte offset within the cache line |
-| `D_op` | Data Array operation |
-| `funct3_i` | Determines store data width |
-| `store_data` | Data used for partial cache line updates |
-| `cache_line_i` | Full cache line input |
+| Signal | Width | Description |
+|---|---|---|
+| `clk` | 1 | Clock |
+| `reset` | 1 | Reset |
+| `set_i` | `SET_BITS` | Selected set |
+| `way_i` | `WAY_BITS` | Selected way |
+| `offset` | `OFFSET_BITS` | Byte offset within the line (not used for whole-line writes) |
+| `D_op` | 2 | Operation |
+| `funct3_i` | 3 | Access width (not used for whole-line writes) |
+| `cache_line_i` | `BLOCK_SIZE×8` | Line to write |
 
 ### Outputs
 
-| Signal | Description |
-|---|---|
-| `way_data_o` | Full cache line from the selected set and way |
+| Signal | Width | Description |
+|---|---|---|
+| `way_data_o` | `BLOCK_SIZE×8` | Line stored at `(set_i, way_i)` |
 
-## Configuration
-
-The module supports the following parameters:
+## Parameters
 
 | Parameter | Description |
 |---|---|
-| `DWIDTH` | Width of store data |
-| `WAY_BITS` | Number of bits used to index cache ways |
-| `SET_BITS` | Number of bits used to index cache sets |
-| `BLOCK_SIZE` | Cache line size in bytes |
-| `NUM_SETS` | Number of cache sets |
-| `OFFSET_BITS` | Number of bits used for byte offsets |
-| `WAYS` | Number of ways per set |
-
+| `DWIDTH` | Word width |
+| `WAY_BITS` | Bits used to index a way |
+| `SET_BITS` | Bits used to index a set |
+| `BLOCK_SIZE` | Line size in bytes |
+| `NUM_SETS` | Number of sets |
+| `OFFSET_BITS` | Bits used for the byte offset |
+| `WAYS` | Ways per set |

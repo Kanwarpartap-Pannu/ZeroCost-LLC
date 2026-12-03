@@ -1,139 +1,139 @@
 # Writeback Buffer
 
+[← Back to README](../../README.md)
+
+**File:** `rtl/writeback_buffer.sv`
+
 ## Overview
 
-This module implements a **Writeback Buffer** for a shared Last-Level Cache (LLC).
+The Writeback Buffer holds dirty lines evicted from the LLC until they can be written to main memory. It is a **FIFO with associative search**:
 
-The Writeback Buffer temporarily stores cache blocks awaiting writeback to memory. It uses a FIFO-based architecture to preserve the order of pending writebacks while supporting associative address searches.
+- Evictions complete quickly, because they only need a push into the buffer.
+- Entries **drain to memory in the background** when the cache is idle.
+- A miss to a line that is still waiting in the buffer is served **from the buffer**, avoiding a memory read and avoiding stale data.
 
-The buffer allows pending writeback data to be retrieved by address, potentially avoiding unnecessary memory accesses when the requested data is already present in the buffer.
+---
 
-## Architecture
+## Entry Format
 
-The Writeback Buffer consists of three primary components:
+Each entry is `DWIDTH + AWIDTH + 1` bits wide:
 
-### 1. FIFO Storage
+```text
+ bit  DWIDTH+AWIDTH   DWIDTH+AWIDTH-1 … DWIDTH   DWIDTH-1 … 0
+     ┌─────────────┬──────────────────────────┬───────────────┐
+     │ invalid     │ line address             │ line data     │
+     └─────────────┴──────────────────────────┴───────────────┘
+```
 
-The buffer uses a FIFO structure to store pending writeback entries.
-
-Each entry contains:
-- **Address:** Identifies the memory address associated with the writeback.
-- **Data:** Stores the data awaiting writeback.
-- **Status Bit:** Indicates whether an entry has been invalidated.
-
-The buffer contains `DEPTH` entries, each consisting of `DWIDTH + AWIDTH + 1` bits.
-
-### 2. Head and Tail Pointers
-
-Two pointers manage the FIFO:
-
-- **Head:** Identifies the next entry to be removed from the buffer.
-- **Tail:** Identifies the next available location for inserting new data.
-
-Both pointers include an additional bit to distinguish between full and empty conditions when their lower address bits match.
-
-### 3. Associative Search Logic
-
-The buffer supports searching for pending writebacks using a memory address.
-
-The search logic compares `search_addr` against the stored addresses and returns the corresponding data when a matching valid entry is found.
-
-This enables the cache controller to retrieve data from the writeback buffer without waiting for the pending writeback to complete.
-
-## Key Architectural Features
-
-### FIFO-Based Writeback Management
-
-The buffer maintains pending writebacks in FIFO order.
-
-- New entries are inserted at the tail.
-- Entries are removed from the head.
-- Full and empty conditions are determined using the head and tail pointers.
-
-The `full` output prevents additional entries from being inserted when the buffer reaches capacity.
-
-### Associative Address Lookup
-
-Unlike a conventional FIFO, the Writeback Buffer supports searching its entries by address.
-
-The search logic:
-1. Compares the requested address against stored addresses.
-2. Checks whether a matching entry is valid.
-3. Asserts `found` when a valid match exists.
-4. Returns the corresponding data through `search_data_o`.
-
-This allows pending writeback data to be accessed independently of its position in the FIFO.
-
-### Entry Invalidation
-
-Each FIFO entry includes an additional status bit.
-
-When an entry is popped, its status bit is set to indicate that the entry is no longer valid for associative searches.
-
-The search logic ignores entries whose status bit is set.
-
-### Writeback Drain Request
-
-The module generates a `drain_rq` signal whenever the FIFO is not empty.
-
-This signal indicates that pending writeback entries are available for processing by the cache controller or memory interface.
-
-### Full and Empty Detection
-
-The FIFO uses extended head and tail pointers to detect buffer occupancy.
-
-- **Empty:** Head and tail pointers are equal.
-- **Full:** Head and tail address bits match, but their additional wrap bits differ.
-
-This approach distinguishes a completely empty FIFO from a completely full FIFO.
-
-## Supported Operations
-
-| Operation | Description |
+| Field | Description |
 |---|---|
-| Push | Insert a new address/data entry into the FIFO |
-| Pop | Remove the oldest entry from the FIFO |
-| Search | Search for a valid entry matching a requested address |
-| Drain Request | Indicate that pending writeback entries exist |
-| Reset | Clear FIFO contents and reset head/tail pointers |
+| **invalid** | Set when the entry has been popped, or claimed back by a buffer hit. Invalid entries are ignored by the search and are not written to memory. |
+| **address** | Line address of the evicted line |
+| **data** | The evicted line |
+
+---
+
+## Structure
+
+```mermaid
+flowchart LR
+    PUSH["push_en<br/>data_i"] --> TAIL
+    subgraph FIFO["fifo_buffer[DEPTH]"]
+        direction LR
+        E0["entry 0"] --- E1["entry 1"] --- E2["…"] --- E3["entry DEPTH-1"]
+    end
+    TAIL(["tail"]) --> FIFO
+    HEAD(["head"]) --> FIFO
+    FIFO --> POP["pop_en<br/>data_o"]
+    SA["search_addr"] --> CMP{"match &<br/>valid?"}
+    FIFO --> CMP
+    CMP --> FOUND["found<br/>search_data_o"]
+```
+
+### Head and tail pointers
+
+Both pointers have **one extra bit** so a full FIFO can be told apart from an empty one:
+
+| Condition | Meaning |
+|---|---|
+| `head == tail` | **Empty** |
+| Lower bits equal, extra bit different | **Full** |
+
+`drain_rq` is high whenever the FIFO is not empty.
+
+---
+
+## Operations
+
+| `push_en` | `pop_en` | Operation | Effect |
+|:---:|:---:|---|---|
+| 1 | 0 | **Push** | Write `data_i` at `tail`, advance `tail` (ignored if full) |
+| 0 | 1 | **Pop** | Present the entry at `head` on `data_o` (including its invalid bit), advance `head`, mark the entry invalid |
+| 1 | 1 | **Invalidate on hit** | Set the invalid bit of the entry that matched `search_addr` |
+| – | – | **Search** | Always on: `found` and `search_data_o` for a valid entry matching `search_addr` |
+
+### How the controller uses it
+
+```mermaid
+sequenceDiagram
+    participant CC as Cache Controller
+    participant WB as Writeback Buffer
+    participant MEM as Memory
+
+    Note over CC,WB: Eviction (evict_ctrl, buffer not full)
+    CC->>WB: push {address, line}
+
+    Note over CC,WB: Later miss to the same line
+    CC->>WB: search_addr
+    WB-->>CC: found, search_data_o
+    CC->>WB: push_en + pop_en (invalidate entry)
+
+    Note over CC,MEM: Idle drain
+    CC->>WB: pop_en
+    WB-->>CC: data_o {invalid, address, line}
+    alt entry still valid
+        CC->>MEM: M_WRITE address, line
+    else entry invalidated
+        CC-->>CC: skip write
+    end
+```
+
+If an eviction happens while the buffer is **full**, the controller skips the buffer and writes the line straight to memory (see `WRITE_MEM` in [States](../states.md)).
+
+---
 
 ## Interface
 
 ### Inputs
 
-| Signal | Description |
-|---|---|
-| `clk` | Clock signal |
-| `reset` | Active-low synchronous reset |
-| `data_i` | Concatenated address and data input |
-| `push_en` | Enables insertion of a new FIFO entry |
-| `pop_en` | Enables removal of the oldest FIFO entry |
-| `search_addr` | Address used for associative lookup |
+| Signal | Width | Description |
+|---|---|---|
+| `clk` | 1 | Clock |
+| `reset` | 1 | Active-low synchronous reset |
+| `data_i` | `DWIDTH+AWIDTH` | `{address, line}` to push |
+| `push_en` | 1 | Push enable |
+| `pop_en` | 1 | Pop enable |
+| `search_addr` | `AWIDTH` | Address to search for |
 
 ### Outputs
 
-| Signal | Description |
-|---|---|
-| `drain_rq` | Indicates that the FIFO contains pending entries |
-| `search_data_o` | Data associated with a matching search address |
-| `found` | Indicates that a valid matching address was found |
-| `data_o` | Oldest FIFO entry returned during a pop |
-| `data_valid` | Indicates valid output data following a pop |
-| `full` | Indicates that the FIFO is full |
+| Signal | Width | Description |
+|---|---|---|
+| `drain_rq` | 1 | Buffer is not empty |
+| `search_data_o` | `DWIDTH` | Line from the matching entry |
+| `found` | 1 | A valid entry matches `search_addr` |
+| `data_o` | `DWIDTH+AWIDTH+1` | Popped entry, `{invalid, address, line}` |
+| `data_valid` | 1 | `data_o` holds a freshly popped entry |
+| `full` | 1 | No free entries |
 
-## Configuration
+## Parameters
 
-The module supports the following parameters:
-
-| Parameter | Description |
-|---|---|
-| `DEPTH` | Maximum number of entries in the FIFO |
-| `DWIDTH` | Width of the stored data |
-| `AWIDTH` | Width of the stored address |
-
-The total storage capacity is:
+| Parameter | Default | Description |
+|---|---:|---|
+| `DEPTH` | 8 | Number of entries |
+| `DWIDTH` | `BLOCK_SIZE×8` | Line width |
+| `AWIDTH` | 32 | Address width |
 
 $$
-\text{Storage (Bits)} = \text{DEPTH} \times (\text{DWIDTH} + \text{AWIDTH} + 1)
+\text{Storage (bits)} = \text{DEPTH} \times (\text{DWIDTH} + \text{AWIDTH} + 1)
 $$
-

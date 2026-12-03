@@ -1,119 +1,139 @@
 # Tag Array
 
+[← Back to README](../../README.md)
+
+**File:** `rtl/tag_array.sv`
+
 ## Overview
 
-This module implements the **Tag Array and metadata management logic** for a shared Last-Level Cache (LLC).
+The Tag Array is the brain of ZCLLC. It handles:
 
-The architecture supports cache block relocation, tracking of private cache sharers, and replacement policies. It maintains mappings between tag entries and their corresponding locations in the data array.
+- tag lookup and hit detection,
+- tracking which cores share each line,
+- clean/dirty state,
+- LRU replacement,
+- tracking **Clean Relocation Entries (CREs)**,
+- the three-cycle **relocation** sequence, and
+- the **Vacancy Invariant** counter `q` and the `evict_ctrl` decision.
 
-A key architectural feature is the separation of the **Tag Array** and **Data Array**, allowing cache blocks to be relocated independently of their original tag locations.
+Its key feature is that **tags and data are decoupled**. A tag entry points to wherever its data lives, possibly in a different set, and each data entry points back to its tag. This is what makes relocation possible.
 
-## Architecture
+---
 
-The module consists of three primary structures:
+## Data Structures
 
-### 1. Tag Array
+```mermaid
+classDiagram
+    direction LR
+    class tag_array_e {
+        tag
+        sharers
+        data_set
+        data_way
+    }
+    class tag_metadata_e {
+        empty
+        clean
+        relocated
+        shared
+    }
+    class data_metadata_e {
+        empty
+        is_cre
+        LRU
+        tag_set
+        tag_way
+    }
+    tag_array_e "1" --> "1" data_metadata_e : points to data entry
+    data_metadata_e "1" --> "1" tag_array_e : reverse pointer
+    tag_array_e .. tag_metadata_e : same index
+```
 
-Stores cache tags and their corresponding data locations.
+| Structure | Size | Fields |
+|---|---|---|
+| `tag_array` | `NUM_SETS × (2 × WAYS)` | **tag**, **sharers** (one bit per core), **set/way** of the data entry |
+| `tag_metadata` | `NUM_SETS × (2 × WAYS)` | **empty**, **clean**, **relocated**, **shared** |
+| `data_metadata` | `NUM_SETS × WAYS` | **empty**, **is_cre**, **LRU** age, **set/way** reverse pointer to the tag |
 
-Each entry contains:
-- **Tag:** Identifies the cache block.
-- **Sharers:** Bit vector indicating which cores currently cache the block.
-- **Set:** Set index of the corresponding data array entry.
-- **Way:** Way index of the corresponding data array entry.
+Each set has **twice as many tag entries as data ways**. Lines relocated into a set use that set's data ways, while their tags stay in their home set, so the extra tag entries make sure a set never runs out of tag slots.
 
-The tag array contains `NUM_SETS × (2 × WAYS)` entries.
-
-### 2. Tag Metadata
-
-Maintains the state of each tag array entry.
-
-- **Empty:** Indicates whether the entry is valid.
-- **Clean:** Tracks whether the cache block is clean or dirty.
-- **Relocated:** Indicates whether the block has been relocated.
-- **Shared:** Indicates whether the block is currently cached in a private cache.
-
-### 3. Data Metadata
-
-Tracks the state and ownership of entries in the data array.
-
-- **Empty:** Indicates whether the data entry is valid.
-- **CRE:** Identifies whether the entry can be used as a Clean Relocation Entry.
-- **LRU:** Tracks the relative age of cache blocks for replacement.
-- **Set/Way:** Reverse pointer to the corresponding tag array entry.
-
-The data metadata structure contains `NUM_SETS × WAYS` entries.
-
-## Key Architectural Features
-
-### Decoupled Tag and Data Arrays
-
-Unlike conventional set-associative caches, tag entries are not restricted to referencing data entries within the same set.
-
-Each tag entry maintains a pointer to its corresponding data location, while each data entry maintains a reverse pointer to its associated tag.
-
-This enables cache blocks to be relocated between data sets without changing their original tag lookup location.
-
-### Cache Block Relocation
-
-The module implements a three-stage relocation mechanism:
-
-1. **Stage 1 — Victim Selection:** Selects a victim using LRU and records its associated tag location.
-2. **Stage 2 — Relocation:** Updates the victim's tag pointer to reference an available data entry in another set and updates the reverse pointer.
-3. **Stage 3 — Cleanup:** Invalidates the original data entry and, when necessary, the overwritten tag entry.
-
-Relocation allows the cache to accommodate new blocks when the requested set has no immediately available data entries.
-
-### Clean Relocation Entries (CRE)
-
-The architecture tracks data entries eligible for relocation or replacement.
-
-A CRE represents an available entry or a clean, unshared cache block that can be replaced without requiring a dirty writeback.
-
-The module maintains:
-- `has_cre`: Bit vector identifying sets containing available relocation entries.
-- `next_rs`: Selects a set containing an available relocation entry.
-
-### Cache Coherence Tracking
-
-Each tag entry maintains a sharer bit vector indicating which private caches currently hold the block.
-
-The module updates sharer information during load, store, eviction, and writeback operations.
-
-It also tracks clean/dirty status and generates control signals when eviction or relocation is required.
-
-### Replacement Policy
-
-The module implements an **LRU-based replacement policy**.
-
-Each data entry maintains an LRU age counter. Cache hits update the corresponding ages, and the entry with the greatest age is selected as the relocation victim.
-
-## Supported Operations
-
-| Operation | Description |
-|---|---|
-| `T_IDLE` | No operation |
-| `T_INSERT` | Insert a new tag and update data metadata |
-| `T_REMOVE` | Invalidate an existing cache entry |
-| `T_LOAD` | Process a cache hit and update sharer/LRU information |
-| `T_STORE` | Process a cache hit and mark the block dirty |
-| `T_RELOC_ONE` | Select and record the relocation victim |
-| `T_RELOC_TWO` | Update tag and data pointers during relocation |
-| `T_RELOC_THREE` | Complete relocation and invalidate old entries |
-| `T_EVICT` | Update sharer information following eviction |
-| `T_WRITEBACK` | Process a private-cache writeback and update metadata |
-
-## Control Signals
-
-The module generates the following outputs:
+### Other state
 
 | Signal | Description |
 |---|---|
-| `hit` | Indicates a matching valid tag |
-| `set_out` | Selected data array set |
-| `way_out` | Selected data array way |
-| `relocate_ctrl` | Signals that relocation is required |
-| `evict_ctrl` | Signals that eviction is required |
+| `has_cre[NUM_SETS]` | One bit per set: does this set contain an empty entry or a CRE? |
+| `next_rs` | A set with `has_cre` set; the destination of the next relocation |
+| `q` | Number of dirty lines held by no core (the $\|Q\|$ of the VINV) |
+
+---
+
+## Clean Relocation Entries
+
+A data entry is a **CRE** when it is **clean and not held by any core**. It can be overwritten without a writeback to memory and without a back-invalidation.
+
+| Event | Effect on `is_cre` |
+|---|---|
+| Reset | All entries empty and CRE |
+| Insert / relocation destination | Cleared |
+| Load/store hit on an unshared line | Cleared (now shared) |
+| Last sharer evicts a **clean** line | Set |
+| Writeback | Cleared (now dirty) |
+| Relocation source (RELOC_THREE) | Entry becomes empty and CRE |
+
+When choosing a way for a new line, an **empty** entry is preferred, then a **CRE**. If neither exists in the set, `relocate_ctrl` is raised.
+
+---
+
+## Relocation
+
+```mermaid
+flowchart LR
+    R1["<b>T_RELOC_ONE</b><br/>pick LRU victim in set_i<br/>save victim's tag location"]
+    R2["<b>T_RELOC_TWO</b><br/>victim tag → (next_rs, free_way)<br/>CRE reverse ptr → victim tag<br/>save CRE's old tag location"]
+    R3["<b>T_RELOC_THREE</b><br/>victim's old data entry → empty, CRE<br/>invalidate CRE's old tag if needed"]
+    R1 --> R2 --> R3
+```
+
+See **[Relocation Flow](../relocation_flow.md)** for a full walkthrough.
+
+---
+
+## Vacancy Invariant and `evict_ctrl`
+
+On an **EVICT** or **WRITEBACK** where the requester is the **last** sharer:
+
+| Line state | Action |
+|---|---|
+| Clean (EVICT) | Line becomes a CRE, and `evict_ctrl` is raised so the controller removes it |
+| Dirty, and `q + 1` keeps the VINV | `q ← q + 1`, the line stays in the LLC |
+| Dirty, and `q + 1` would break the VINV | `evict_ctrl = 1`; the controller sends the line to the writeback buffer, or straight to memory if the buffer is full |
+
+On a **LOAD/STORE hit** to a dirty line that no core held, `q ← q − 1`.
+
+---
+
+## Replacement Policy
+
+LRU. Each data entry has an age counter. On a load/store hit, the hit entry's age resets to 0 and younger entries age by one. The oldest non-empty entry is the relocation victim.
+
+---
+
+## Operations
+
+| `T_op` | Description |
+|---|---|
+| `T_IDLE` | No operation |
+| `T_INSERT` | Create a tag entry for a newly fetched line and claim a free data entry |
+| `T_REMOVE` | Invalidate a tag and its data entry (eviction) |
+| `T_LOAD` | Hit: set the requester's sharer bit, update LRU and CRE state |
+| `T_STORE` | Hit: as `T_LOAD`, and mark the line dirty |
+| `T_RELOC_ONE` | Select the relocation victim |
+| `T_RELOC_TWO` | Repoint the victim's tag and the CRE's reverse pointer |
+| `T_RELOC_THREE` | Free the victim's old entry and invalidate any overwritten tag |
+| `T_EVICT` | Clear the requester's sharer bit; update CRE and VINV state |
+| `T_WRITEBACK` | Clear the requester's sharer bit, mark the line dirty, update VINV state |
+
+---
 
 ## Interface
 
@@ -121,33 +141,31 @@ The module generates the following outputs:
 
 | Signal | Description |
 |---|---|
-| `clk` | Clock signal |
+| `clk` | Clock |
 | `reset` | Active-low synchronous reset |
-| `tag_i` | Tag of the requested cache block |
-| `set_i` | Set index used for tag lookup and cache operations |
-| `requester` | ID of the requesting core, used to track private cache sharers |
-| `T_op` | Tag Array operation selector |
+| `tag_i` | Tag of the requested line |
+| `set_i` | Home set of the requested line |
+| `requester` | ID of the requesting core |
+| `T_op` | Operation |
 
 ### Outputs
 
 | Signal | Description |
 |---|---|
-| `way_out` | Selected way in the Data Array |
-| `set_out` | Selected set in the Data Array |
-| `hit` | Indicates whether a valid matching tag was found |
-| `relocate_ctrl` | Signals that cache block relocation is required |
-| `evict_ctrl` | Signals that cache block eviction is required |
+| `hit` | A valid matching tag was found |
+| `set_out` | Data set to access |
+| `way_out` | Data way to access |
+| `relocate_ctrl` | The set has no empty entry or CRE, so relocation is needed |
+| `evict_ctrl` | The current EVICT/WRITEBACK must remove the line from the LLC |
 
-## Configuration
-
-The module supports configurable cache parameters defined through `constants.svh`.
+## Parameters
 
 | Parameter | Description |
 |---|---|
-| `NUM_SETS` | Number of cache sets |
-| `WAYS` | Number of data ways per set |
-| `TAG_BITS` | Width of cache tag |
-| `SET_BITS` | Width of set index |
-| `CORE_COUNT` | Number of supported cores |
-| `PRIV_CAP` | Private cache capacity |
-| `LLC_CAP` | Last-level cache capacity |
+| `NUM_SETS` | Number of sets |
+| `WAYS` | Data ways per set (tag entries per set = `2 × WAYS`) |
+| `TAG_BITS` | Tag width |
+| `SET_BITS` | Set index width |
+| `CORE_COUNT` | Number of cores |
+| `PRIV_CAP` | Lines per private cache |
+| `LLC_CAP` | LLC capacity in lines |

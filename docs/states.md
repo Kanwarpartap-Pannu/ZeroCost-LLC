@@ -1,179 +1,206 @@
 # Cache Controller FSM
 
-The cache controller implements a finite state machine (FSM) responsible for coordinating operations between the Tag Array, Data Array, Writeback Buffer, and Main Memory.
+[← Back to README](../README.md)
 
-The controller handles cache hits, cache misses, block relocation, writebacks, and memory accesses.
+The cache controller (`rtl/cache_controller.sv`) is a finite state machine that coordinates the **Tag Array**, **Data Array**, **Writeback Buffer** and **Memory Controller** for every request.
+
+---
+
+## State Diagram
+
+```mermaid
+stateDiagram-v2
+    [*] --> ACTIVE
+
+    READING_MEM --> INSERT : ready_out
+    RELOC_ONE --> RELOC_TWO
+    RELOC_TWO --> RELOC_THREE
+    POP_BUFFER --> WRITE_MEM
+
+    ACTIVE --> ACTIVE : hit, no eviction / idle, buffer empty
+    ACTIVE --> WRITE_BUFFER : hit & evict_ctrl & !full
+    ACTIVE --> WRITE_MEM : hit & evict_ctrl & full
+    ACTIVE --> RELOC_ONE : load/store miss & relocate_ctrl
+    ACTIVE --> MISS_BUFFER_HIT : miss & found
+    ACTIVE --> READING_MEM : load/store miss
+    ACTIVE --> POP_BUFFER : idle & drain_rq
+
+    READING_MEM --> READING_MEM : !ready_out
+    INSERT --> ACTIVE
+    MISS_BUFFER_HIT --> ACTIVE
+    RELOC_THREE --> MISS_BUFFER_HIT : found
+    RELOC_THREE --> READING_MEM : !found
+    WRITE_BUFFER --> ACTIVE
+    WRITE_MEM --> WRITE_MEM : !wr_finished
+    WRITE_MEM --> ACTIVE : wr_finished / invalid entry
+```
+
+<details>
+<summary>Original state diagram (image)</summary>
 
 ![State Diagram](diagrams/state_diagram.jpg)
 
+</details>
+
+### Summary
+
+| State | `stall` | Tag op | Data op | Memory op | Next |
+|---|:---:|---|---|---|---|
+| `ACTIVE` | depends | `T_LOAD` / `T_STORE` / `T_EVICT` / `T_WRITEBACK` on hit | `D_READ` / `D_STORE` on hit | – | see below |
+| `READING_MEM` | 1 | – | – | `M_READ` | `INSERT` when `ready_out` |
+| `INSERT` | 1 | `T_INSERT` | `D_WRITE` | – | `ACTIVE` |
+| `MISS_BUFFER_HIT` | 1 | `T_INSERT` | `D_WRITE` | – | `ACTIVE` |
+| `RELOC_ONE` | 1 | `T_RELOC_ONE` | `D_READ` | – | `RELOC_TWO` |
+| `RELOC_TWO` | 1 | `T_RELOC_TWO` | `D_WRITE` | – | `RELOC_THREE` |
+| `RELOC_THREE` | 1 | `T_RELOC_THREE` | – | – | `MISS_BUFFER_HIT` / `READING_MEM` |
+| `WRITE_BUFFER` | 0 | `T_REMOVE` | – | – | `ACTIVE` |
+| `POP_BUFFER` | 1 | – | – | – | `WRITE_MEM` |
+| `WRITE_MEM` | 1 | `T_REMOVE` (direct write only) | – | `M_WRITE` | `ACTIVE` when `wr_finished` |
+
+---
+
 ## ACTIVE
 
-The default operating state of the cache. Tag comparisons are performed to determine whether the requested cache block is present.
+The default state. The tag lookup for the current request is performed and the result decides what happens next.
 
-### Idle Request
+```mermaid
+flowchart TD
+    A{"op"} -- C_IDLE --> I{"drain_rq?"}
+    I -- yes --> POP["POP_BUFFER"]
+    I -- no --> STAY1["ACTIVE"]
+    A -- other --> H{"hit?"}
+    H -- yes --> OP["perform op<br/>LOAD / STORE / EVICT / WRITEBACK"]
+    OP --> E{"evict_ctrl?"}
+    E -- no --> STAY2["ACTIVE"]
+    E -- yes --> F{"buffer full?"}
+    F -- no --> WB["WRITE_BUFFER"]
+    F -- yes --> WM["WRITE_MEM<br/>(direct write)"]
+    H -- no --> R{"load/store &<br/>relocate_ctrl?"}
+    R -- yes --> R1["RELOC_ONE"]
+    R -- no --> FD{"found in<br/>buffer?"}
+    FD -- yes --> MBH["MISS_BUFFER_HIT"]
+    FD -- no --> LS{"load/store?"}
+    LS -- yes --> RM["READING_MEM"]
+    LS -- no --> STAY3["ACTIVE"]
+```
 
-If the memory request is `C_IDLE`:
+### Idle request
 
-- The cache remains in `ACTIVE` if no writeback buffer drain is requested.
-- If the writeback buffer asserts `drain_rq`, transition to `POP_BUFFER` to begin draining the buffer.
+- If the writeback buffer asserts `drain_rq`, go to `POP_BUFFER` to drain one entry.
+- Otherwise stay in `ACTIVE`.
 
-### Cache Hit
+### Cache hit
 
-If a valid matching tag is found, the controller performs the requested operation:
+| Request | Action |
+|---|---|
+| `C_LOAD` | Read the line, update sharers and LRU, assert `data_valid` |
+| `C_STORE` | Write `store_data` to the line, mark it dirty, update sharers and LRU |
+| `C_EVICT` | Clear the requester's sharer bit; if no sharers remain, update CRE and VINV state |
+| `C_WRITEBACK` | Write `store_data` to the line, mark it dirty, clear the requester's sharer bit; if no sharers remain, update VINV state |
 
-- **C_LOAD:** Read the requested data from the Data Array, update tag metadata and LRU ages, and assert `data_valid`.
-- **C_STORE:** Write the requested data into the Data Array and update tag metadata and LRU ages.
-- **C_EVICT:** Update the sharer information and eviction metadata in the Tag Array.
-- **C_WRITEBACK:** Update the cache line data and corresponding tag metadata.
+If the tag array asserts `evict_ctrl` (the VINV would be broken, or a clean line has lost its last sharer):
 
-If the Tag Array asserts `evict_ctrl`:
+- **Buffer not full** → `WRITE_BUFFER`.
+- **Buffer full** → `WRITE_MEM` with a **direct write**. The line's data is latched into `temp` on this cycle (`way_data_o` for an EVICT, `store_data` for a WRITEBACK) and `mem_ovwr` is set.
 
-- If the Writeback Buffer is not full, transition to `WRITE_BUFFER`.
-- If the Writeback Buffer is full, transition to `POP_BUFFER` to free an entry before buffering the eviction.
+### Cache miss
 
-Otherwise, remain in `ACTIVE`.
+1. Load/store miss with `relocate_ctrl` (no empty entry or CRE in the set) → `RELOC_ONE`.
+2. Otherwise, if the line is in the writeback buffer → `MISS_BUFFER_HIT`.
+3. Otherwise, for a load/store → `READING_MEM`.
+4. Any other request that misses stays in `ACTIVE`.
 
-### Cache Miss
+`stall` is asserted whenever the miss needs more cycles.
 
-If no matching tag is found:
-
-- If `relocate_ctrl` is asserted during a load or store, transition to `RELOC_ONE`.
-- Otherwise, if the requested address is found in the Writeback Buffer, transition to `MISS_BUFFER_HIT`.
-- Otherwise, for a load or store request, transition to `READING_MEM`.
-- For other operations, remain in `ACTIVE`.
-
-The controller asserts `stall` when a load or store miss requires additional processing.
+---
 
 ## READING_MEM
 
-This state handles cache misses that require fetching data from Main Memory.
+Fetches the missing line from main memory.
 
-- Assert `stall` to prevent new cache operations.
-- Set the memory controller operation to `M_READ`.
-- Wait for the memory controller to assert `ready_out`.
-- Once data is available, store the returned data in the temporary register `temp`.
+- `stall = 1`, `M_op = M_READ`.
+- Waits for the memory controller's `ready_out`, then captures the line in `temp`.
 
-**Transitions:**
-- If `ready_out = 0`, remain in `READING_MEM`.
-- If `ready_out = 1`, transition to `INSERT`.
+| Condition | Next |
+|---|---|
+| `!ready_out` | `READING_MEM` |
+| `ready_out` | `INSERT` |
 
 ## INSERT
 
-This state inserts a newly fetched cache line into the cache.
+Inserts the fetched line.
 
-- Assert `stall`.
-- Set the Tag Array operation to `T_INSERT`.
-- Set the Data Array operation to `D_WRITE`.
-- Write the cache line stored in `temp` into the Data Array.
-- Update the Tag Array and associated metadata to reflect the new cache line.
+- `stall = 1`, `T_op = T_INSERT`, `D_op = D_WRITE`.
+- Writes `temp` into the free way chosen by the tag array (an empty entry, or else a CRE) and creates the tag entry.
 
-**Transition:** Unconditionally return to `ACTIVE`.
+**Next:** `ACTIVE`, where the original request is retried and now hits.
 
 ## MISS_BUFFER_HIT
 
-This state handles a cache miss where the requested data is found in the Writeback Buffer.
+Serves a miss from the writeback buffer instead of main memory.
 
-Instead of accessing Main Memory, the controller retrieves the data directly from the buffer.
+- `stall = 1`, `T_op = T_INSERT`, `D_op = D_WRITE`.
+- Writes `search_data_o` from the buffer into the data array.
+- Asserts `push_en` and `pop_en` together. The buffer treats this as "invalidate the matching entry", so the stale copy is never drained to memory.
 
-- Assert `stall`.
-- Set the Tag Array operation to `T_INSERT`.
-- Set the Data Array operation to `D_WRITE`.
-- Write `search_data_o` from the Writeback Buffer into the Data Array.
-- Assert both `push_en` and `pop_en` to trigger the buffer's simultaneous-operation logic, which is intended to invalidate the matching entry.
+**Next:** `ACTIVE`.
 
-**Transition:** Unconditionally return to `ACTIVE`.
+---
 
-## RELOC_ONE
+## RELOC_ONE · RELOC_TWO · RELOC_THREE
 
-The first stage of cache block relocation.
+Relocation frees an entry in a full set without creating an inclusion victim.
 
-This state is entered when a cache miss occurs and the Tag Array indicates that relocation is required.
+| Cycle | State | What happens |
+|---|---|---|
+| 1 | `RELOC_ONE` | Pick the LRU victim in the requested set. Save its tag location and copy its data into `temp`. |
+| 2 | `RELOC_TWO` | Write `temp` into a CRE in set `next_rs`. Point the victim's tag at the new `(set, way)` and set the new reverse pointer. If the CRE held a clean line, save that line's tag location. |
+| 3 | `RELOC_THREE` | Mark the victim's old data entry empty. If needed, invalidate the tag of the line that was in the CRE. |
 
-- Assert `stall`.
-- Set the Tag Array operation to `T_RELOC_ONE`.
-- Set the Data Array operation to `D_READ`.
-- Select the LRU victim in the target data set.
-- Save the victim's associated tag location.
-- Store the victim's cache line data in the temporary register `temp`.
+After `RELOC_THREE` the requested set has a free entry:
 
-**Transition:** Unconditionally transition to `RELOC_TWO`.
+| Condition | Next |
+|---|---|
+| line is in the writeback buffer | `MISS_BUFFER_HIT` |
+| otherwise | `READING_MEM` |
 
-## RELOC_TWO
+See **[Relocation Flow](relocation_flow.md)** for a full walkthrough.
 
-The second stage of cache block relocation.
-
-The selected victim is relocated to an available entry in another data set.
-
-- Assert `stall`.
-- Set the Tag Array operation to `T_RELOC_TWO`.
-- Set the Data Array operation to `D_WRITE`.
-- Write the victim's cache line from `temp` into the selected relocation entry.
-- Update the victim's tag pointer to reference its new data location.
-- Update the reverse pointer in the destination Data Array metadata.
-- Track whether the destination entry previously contained a valid block that must be invalidated.
-
-**Transition:** Unconditionally transition to `RELOC_THREE`.
-
-## RELOC_THREE
-
-The final stage of cache block relocation.
-
-This state completes the relocation process and prepares the cache to service the original miss.
-
-- Assert `stall`.
-- Set the Tag Array operation to `T_RELOC_THREE`.
-- Invalidate the victim's original data entry.
-- Mark the original data location as available for future insertions.
-- If the relocation overwrote an existing entry, invalidate its corresponding tag.
-
-**Transitions:**
-- If the requested address is found in the Writeback Buffer, transition to `MISS_BUFFER_HIT`.
-- Otherwise, transition to `READING_MEM` to fetch the requested cache line.
-
-For a more detailed explanation, see [Relocation Flow](relocation_flow.md).
+---
 
 ## WRITE_BUFFER
 
-This state handles cache block eviction by inserting the evicted data into the Writeback Buffer.
+Moves an evicted line into the writeback buffer.
 
-- Set the Tag Array operation to `T_REMOVE`.
-- Assert `push_en` to insert a new entry into the Writeback Buffer.
-- Construct the buffer entry using the requested address and selected cache line data.
-- Remove the corresponding entry from the Tag Array and invalidate its Data Array entry.
-- Deassert `stall`.
+- `push_en = 1` with `{read_address, way_data_o}`.
+- `T_op = T_REMOVE` removes the tag and frees the data entry.
+- `stall = 0`, so the request completes this cycle.
 
-**Transition:** Unconditionally return to `ACTIVE`.
+**Next:** `ACTIVE`.
 
 ## POP_BUFFER
 
-This state removes the oldest pending writeback entry from the Writeback Buffer.
+Starts draining the oldest buffer entry while the cache is idle.
 
-- Assert `stall`.
-- Assert `pop_en` to remove the oldest entry from the FIFO.
-- Capture the popped address and data for the subsequent memory write operation.
+- `stall = 1`, `pop_en = 1`.
+- The buffer presents the popped `{valid flag, address, data}` on `data_o`.
 
-The controller uses the buffer output to update:
-- `mem_addr`: Address of the pending writeback.
-- `temp`: Data to be written to Main Memory.
-
-**Transition:** Unconditionally transition to `WRITE_MEM`.
+**Next:** `WRITE_MEM`.
 
 ## WRITE_MEM
 
-This state writes a previously popped Writeback Buffer entry to Main Memory.
+Writes a line to main memory. It is reached in two ways:
 
-- Assert `stall`.
-- Set the memory controller operation to `M_WRITE`.
-- Supply the writeback address through `mem_addr`.
-- Supply the writeback data through `mem_data_in` using the temporary register `temp`.
-- Wait for the memory controller to assert `wr_finished`.
+| Entered from | Source of address and data | Extra action |
+|---|---|---|
+| `POP_BUFFER` (drain) | Popped buffer entry | If the entry was invalidated by a buffer hit, skip the write and return to `ACTIVE` |
+| `ACTIVE` (eviction with a full buffer) | `read_address` and the latched `temp` (`mem_ovwr = 1`) | `T_REMOVE` removes the evicted line from the LLC |
 
-If `buff_write` is asserted, indicating that a pending cache eviction needs buffer space:
+- `stall = 1`, `M_op = M_WRITE`.
+- Stays in `WRITE_MEM` until the memory controller asserts `wr_finished`.
 
-- Assert `push_en` to insert the pending eviction into the Writeback Buffer.
-- Set the Tag Array operation to `T_REMOVE`.
-- Clear `buff_write` on the next clock edge.
-
-**Transitions:**
-- If `wr_finished = 0`, remain in `WRITE_MEM`.
-- If `wr_finished = 1`, transition to `ACTIVE`.
+| Condition | Next |
+|---|---|
+| invalidated buffer entry (drain only) | `ACTIVE` |
+| `!wr_finished` | `WRITE_MEM` |
+| `wr_finished` | `ACTIVE` |
