@@ -44,7 +44,7 @@ module memory #(
 );
 
     // Total memory size in bytes
-    localparam int MEM_BYTES = (`MEM_DEPTH )* (`BLOCK_SIZE*8);  
+    localparam int MEM_BYTES = (`MEM_DEPTH )* (`BLOCK_SIZE);  
 
 	logic [DWIDTH-1:0] temp_memory [0:`LINE_COUNT - 1];
 
@@ -62,9 +62,9 @@ module memory #(
    	
     // Adjusted address for fetch always assume given addr_i is within range
     assign address = addr_i - BASE_ADDR; 
-
+ 
     // Adjusted address for data memory
-    assign address_dat = (addr_dat< BASE_ADDR) ? addr_dat % MEM_BYTES:(addr_dat - BASE_ADDR) % MEM_BYTES; 
+    assign address_dat = (addr_dat< BASE_ADDR) ? addr_dat % MEM_BYTES : (addr_dat - BASE_ADDR) % MEM_BYTES; 
   
     int i;
  
@@ -83,6 +83,7 @@ module memory #(
        		main_memory[4*i + 1] = temp_memory[i][15:8];
        		main_memory[4*i + 2] = temp_memory[i][23:16];
        		main_memory[4*i + 3] = temp_memory[i][31:24];
+           // $display("IMEMORY: Wrote %0h to %d", temp_memory[i], (i*4));
      	end
 
 		$display("IMEMORY: Loaded %0d 32-bit words from %s", `LINE_COUNT, `MEM_PATH);
@@ -154,7 +155,7 @@ module memory #(
             end 
             else if (read_en_i) begin
                 for (int i=0; i < `BLOCK_SIZE; i++) begin 
-                    data_dat_o[((`BLOCK_SIZE-1)-i)*8 +: 8] = main_memory[(address_dat+(`BLOCK_SIZE - i)) % MEM_BYTES];
+                    data_dat_o[i*8 +: 8] = main_memory[(address_dat+ i) % MEM_BYTES];
                 end 
             end 
         end
@@ -166,7 +167,7 @@ module memory #(
 
         if (write_en_dat) begin 
                 for (int i=0; i < `BLOCK_SIZE; i++) begin 
-                main_memory[(address_dat+(`BLOCK_SIZE - i)) % MEM_BYTES] <=  data_dat[((`BLOCK_SIZE-1)-i)*8 +: 8];
+                main_memory[(address_dat+ i) % MEM_BYTES] <=  data_dat[i*8 +: 8];
             end 
         end 
         

@@ -31,7 +31,7 @@ parameter logic [31:0] ZERO = 32'd0;
         M_IDLE = 2'b00; 
 
     // Cache Operations 
-    parameter logic [3:0]
+    parameter logic [2:0]
         C_IDLE = 3'b000,
         C_LOAD = 3'b001,
         C_STORE = 3'b010, 

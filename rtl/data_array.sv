@@ -25,7 +25,6 @@ module data_array #(
 	input logic [1:0] D_op, 
 	input logic [2:0] funct3_i, 
 	
-	input logic [DWIDTH-1:0] store_data, 
 	input logic [(BLOCK_SIZE*8)-1:0] cache_line_i,
 	
 	output logic [(BLOCK_SIZE*8)-1:0] way_data_o  
@@ -38,24 +37,10 @@ logic [(BLOCK_SIZE*8)-1:0] temp;
 // Return set indexed 
 assign way_data_o = data_array[set_i][way_i]; 
 
-always_comb begin
-    temp = data_array[set_i][way_i];
-    // size encoded logic 
-    case (funct3_i)
-        3'b000, 3'b100:  temp[offset*8 +: 32] = store_data[31:0];  // word 
-        3'b001, 3'b101:  temp[offset*8 +: 16] = store_data[15:0]; // halfword 
-        3'b010:          temp[offset*8 +: 8]= store_data[7:0]; // byte 
-        3'b111, 3'b011:          temp[offset*8 +: 32]= store_data[31:0]; // doubleword
-        default:         temp[offset*8 +: 8]= store_data[7:0]; // default to byte 
-    endcase
-end
 
 always_ff @(posedge clk) begin 
 	unique case (D_op)
-		D_STORE: begin 
-			data_array[set_i][way_i] <= temp; 
-		end 
-		D_WRITE: begin 
+		D_WRITE, D_STORE: begin 
 			data_array[set_i][way_i] <= cache_line_i; 
 		end
 		D_READ: ; 

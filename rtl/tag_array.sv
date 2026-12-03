@@ -15,7 +15,7 @@
 // 	Set (set of corresponding entry in data array)
 // 	Way (way of corresponding entry in data array)
 typedef struct packed {
-	logic [11:0] tag;
+	logic [27:0] tag;
 	logic [`CORE_COUNT-1:0] sharers; 
 	logic [$clog2(`NUM_SETS)-1:0] set; 
 	logic [$clog2(`WAYS)-1:0] way; 
@@ -93,6 +93,7 @@ logic [`LLC_CAP:0] q;
 
 // Next_rs logic 
 always_comb begin
+	next_rs = 0; 
 	for (int i=0; i <NUM_SETS; i++) begin 
 		if (has_cre[i]) begin 
 			next_rs = i; 
@@ -141,8 +142,11 @@ assign free_way = empty_found ? empty_way : cre_way;
 // If relocation stage two seach in next_rs set otherwise search in inputted
 // set
 logic [$clog2(`NUM_SETS)-1:0] search_set;
-assign search_set = ((T_op == T_RELOC_TWO) || (T_op == T_RELOC_THREE)) ? next_rs : set_i;
+
 always_comb begin
+	if ((T_op == T_RELOC_TWO) || (T_op == T_RELOC_THREE)) search_set = next_rs;
+	else if ((T_op == T_LOAD) || (T_op == T_STORE) && (hit)) search_set = hit_set;
+	else search_set = set_i; 
 	cre_found=0; 
 	cre_way=0; 
 	empty_found=0; 
@@ -159,6 +163,12 @@ always_comb begin
 			cre_way=i; 
 		end
 	end
+end
+
+always_ff @(posedge clk) begin 
+    if (tag_i == 0)begin 
+        $display("Time:%t  TAG:%h  Hit:%b Tag_way:%h MetaData:%b rqstr:%b",$time, tag_i, hit, hit_way_tag,tag_array[set_i][hit_way_tag].sharers[0],requester ); 
+    end
 end
 
 // Find an empty entry in the tag, always guaranteed to exist due to structure
@@ -202,10 +212,12 @@ end
 logic [`CORE_COUNT-1:0] sharer_mask;
 assign sharer_mask = `CORE_COUNT'(1) << requester;
 logic cre_update;
+logic shr_update; 
 always_comb begin 
 	relocate_ctrl = 0;
 	evict_ctrl = 0; 
 	cre_update = 0;
+	shr_update = 0;
 
 	// If cache missed and no cre or empty entry exists in current state
 	// set relocate_ctrl high to notify cache controller
@@ -219,13 +231,15 @@ always_comb begin
 	if ( ((T_op == T_EVICT) || (T_op == T_WRITEBACK))  ) begin 
 		// If no sharers remaining 
 		if ( tag_array[set_i][hit_way_tag].sharers == sharer_mask ) begin 
+			shr_update = 1; 
 			// if clean update cre state of the set 
 			if ((T_op != T_WRITEBACK) && (tag_metadata[set_i][hit_way_tag].clean)) begin
 				cre_update=1; 
+				evict_ctrl =1;
 			end
 			else begin 
 				// check VINV if broken evict entry from cache  
-				if ((`LLC_CAP - q) == CAPACITY ) begin 
+				if (!((`LLC_CAP - (q+1)) >= CAPACITY )) begin 
 					evict_ctrl = 1; 
 				end
 			end
@@ -367,7 +381,9 @@ always_ff @(posedge clk) begin
 				if (!(tag_metadata[set_i][hit_way_tag].shared)) begin 
 					tag_metadata[set_i][hit_way_tag].shared <= 1; 
 					data_metadata[hit_set][hit_way].is_cre <= 0;
-					has_cre[hit_set] <= (cre_found && (cre_way != hit_way)) ? 1 : 0;
+					if ((cre_found && (cre_way != hit_way)) || (empty_found && (empty_way != hit_way)))
+						has_cre[hit_set] <=  1;
+					else has_cre[hit_set] <=  0;
 					// if dirty entry this entry was
 					// tracked under q so update q
 					if ( !tag_metadata[set_i][hit_way_tag].clean) begin 
@@ -398,8 +414,8 @@ always_ff @(posedge clk) begin
 			// if cre was not empty we need to evict corresponding
 			// tag entry in next stage 
 			if (!empty_found) begin 
-				victim_set <= data_metadata[set_i][victim].set;
-				victim_way <= data_metadata[set_i][victim].way;
+				victim_set <= data_metadata[next_rs][free_way].set;
+				victim_way <= data_metadata[next_rs][free_way].way;
 				overwrite_needed <= 1; 
 			end
 		end
@@ -418,6 +434,8 @@ always_ff @(posedge clk) begin
 		T_EVICT, T_WRITEBACK: begin 
 			// update sharers list 
 			tag_array[set_i][hit_way_tag].sharers[requester] <= 0; 	
+			tag_metadata[set_i][hit_way_tag].shared <= !shr_update; 
+			data_metadata[hit_set][hit_way].is_cre <= cre_update;
 			// if writeback also update clean state 
 			if (T_op == T_WRITEBACK) begin
 				tag_metadata[set_i][hit_way_tag].clean <= 0; 	
@@ -425,8 +443,8 @@ always_ff @(posedge clk) begin
 			end
 			// if vinv not broken increment q and update has_cre
 			// depending on if entry is cre now or not 
-			has_cre[hit_set] <= cre_update; 
-			q <= q+(!evict_ctrl); 
+			has_cre[hit_set] <= cre_update ? 1 : has_cre[hit_set]; 
+			q <= shr_update ? q+(!evict_ctrl) : q; 
 		end
 
 

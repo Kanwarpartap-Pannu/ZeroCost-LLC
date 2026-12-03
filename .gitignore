@@ -1,1 +1,18 @@
+# Verilator build output
 obj_dir/
+
+# Waveforms and simulation output
+*.vcd
+*.fst
+*.ghw
+sim/sim_out/*.log
+sim/sim_out/regress/
+
+# Generated random test stimulus (recreate with: python test/golden_model.py <seed>)
+test/test_files/rand_*.x
+
+# Python / OS junk
+__pycache__/
+*.pyc
+.DS_Store
+

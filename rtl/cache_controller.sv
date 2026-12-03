@@ -9,7 +9,7 @@
 `include "constants.svh"
 
 module cache_controller #(
-    parameter int AWIDTH = $clog2(`MEM_DEPTH), 
+    parameter int AWIDTH = 32,
     parameter int DWIDTH = 32,
     parameter int LOOKUP_WIDTH = 2*`WAYS
 ) (
@@ -17,11 +17,11 @@ module cache_controller #(
     input logic     reset, 
     input logic [2:0] op, 
     input logic [AWIDTH-1:0] address,
-    input logic [DWIDTH-1:0] store_data,
+    input logic [(`BLOCK_SIZE*8)-1:0] store_data,
     input logic [2:0] funct3_i, 
     input logic [$clog2(`CORE_COUNT)-1:0] requester, 
 
-    output logic [DWIDTH-1:0] data_out,
+    output logic [(`BLOCK_SIZE*8)-1:0] data_out,
     output logic stall, 
     output logic data_valid
     
@@ -94,19 +94,19 @@ data_array #(
 // Writeback Buffer 
 // clk, reset, data_i, push_en, pop_en, search_addr,
 // drain_rq, serach_data_o, found, data_o, data_valid, full 
-logic [(DWIDTH+AWIDTH)-1:0] buffer_data_i; 
+logic [((`BLOCK_SIZE*8)+AWIDTH)-1:0] buffer_data_i; 
 logic push_en;
 logic pop_en;
 
 logic drain_rq; 
 logic found; 
 logic full;
-logic [(DWIDTH+AWIDTH)-1:0] buffer_data_o; 
-logic [(DWIDTH)-1:0] search_data_o; 
+logic [((`BLOCK_SIZE*8)+AWIDTH):0] buffer_data_o; 
+logic [(`BLOCK_SIZE*8)-1:0] search_data_o; 
 logic buffer_data_valid; 
 writeback_buffer #(
     ) wr_buffer1 (
-        .search_addr(address),
+        .search_addr(read_address),
         .data_i(buffer_data_i),
         .data_o(buffer_data_o),
         .data_valid(buffer_data_valid),
@@ -117,15 +117,17 @@ writeback_buffer #(
 // clk, reset, addr, M_op, data_in, 
 // ready_out, wr_finished, data_out
  logic [AWIDTH-1:0] mem_addr;
- logic [DWIDTH-1:0] mem_data_in;
+ logic [AWIDTH-1:0] mem_addr_in;
+ logic [(`BLOCK_SIZE*8)-1:0] mem_data_in;
  logic [1:0] M_op; 
 
+ logic mem_ovwr; 
  logic ready_out; 
  logic wr_finished; 
- logic [DWIDTH-1:0] mem_data_out;
+ logic [(`BLOCK_SIZE*8)-1:0] mem_data_out;
 memory_controller #(
     ) mem1 (
-        .addr(mem_addr), 
+        .addr(mem_addr_in), 
         .data_in(mem_data_in),
         .data_out(mem_data_out),
         .*
@@ -140,15 +142,7 @@ logic [3:0] curr_state;
 logic [3:0] next_state; 
 
 //Data Out logic 
-always_comb begin
-    case (funct3_i)
-        3'b000, 3'b100: data_out = way_data_o[offset*8 +: 32];  // word 
-        3'b001, 3'b101: data_out = way_data_o[offset*8 +: 16]; // halfword 
-        3'b010:         data_out = way_data_o[offset*8 +: 8]; // byte 
-        3'b111, 3'b011:         data_out = way_data_o[offset*8 +: 32]; // doubleword
-        default:        data_out = way_data_o[offset*8 +: 8]; // default to byte 
-    endcase
-end
+assign data_out = way_data_o; 
 
 
 logic [(`BLOCK_SIZE*8)-1:0] temp;
@@ -157,9 +151,16 @@ logic buff_write;
 always_ff @(posedge clk) begin 
     if (!reset) begin 
         curr_state <= ACTIVE; 
+        mem_ovwr <= 0;
     end
     else begin 
         curr_state <= next_state; 
+    end
+end
+
+always_ff @(posedge clk) begin 
+    if (tag_i == 28'h01042C2) begin 
+        $display("Time:%t  TAG:%h  Way:%h OP:%h MetaData: ",$time, tag_i, way_data_o,op ); 
     end
 end
 
@@ -182,6 +183,8 @@ always_ff @(posedge clk) begin
                     if (evict_ctrl) begin 
                         if (full) begin 
                             buff_write <= 1; 
+                            mem_ovwr <= 1;
+                            temp <= (op == C_EVICT) ? way_data_o : store_data; 
                         end
                     end
                 end
@@ -199,17 +202,20 @@ always_ff @(posedge clk) begin
             temp <= way_data_o;  
         end
 
-        POP_BUFFER: begin 
-            mem_addr <= buffer_data_o[(DWIDTH+AWIDTH)-1:DWIDTH];
-            temp <= buffer_data_o[DWIDTH-1:0];
+        RELOC_THREE: begin 
+            mem_addr <= read_address;
         end
+
 
         WRITE_MEM: begin 
             if (buff_write) begin 
                 buff_write <= 0; 
             end
+            if (wr_finished) begin 
+                mem_ovwr <= 0; 
+            end
         end
-        
+
         default: ;
 
     endcase 
@@ -230,12 +236,14 @@ always_comb begin
     M_op = M_IDLE; 
     stall = 0;
     next_state = ACTIVE; 
+    mem_addr_in = mem_addr;
 
     unique case (curr_state)
         ACTIVE: begin
             if (op == C_IDLE) begin
                 if (drain_rq) begin 
                     next_state = POP_BUFFER;  
+                    stall = 1;
                 end
             end
             else begin 
@@ -250,6 +258,7 @@ always_comb begin
                         C_STORE: begin 
                             T_op = T_STORE; 
                             D_op = D_STORE;
+                            cache_line_data = store_data;
                         end 
                         C_EVICT: begin 
                             T_op = T_EVICT; 
@@ -258,12 +267,13 @@ always_comb begin
                         C_WRITEBACK: begin 
                             T_op = T_WRITEBACK; 
                             D_op = D_STORE;
+                            cache_line_data = store_data;
                         end 
                         default: ;
                     endcase
                     if (evict_ctrl) begin 
                         if (full) begin 
-                            next_state = POP_BUFFER; 
+                            next_state = WRITE_MEM; 
                         end
                         else begin 
                             next_state = WRITE_BUFFER; 
@@ -350,29 +360,35 @@ always_comb begin
             stall = 0; 
             push_en = 1; 
             T_op = T_REMOVE;
-            buffer_data_i = {address, way_data_o}; 
+            buffer_data_i = {read_address, way_data_o}; 
         end
 
         POP_BUFFER: begin
             next_state = WRITE_MEM; 
             stall = 1; 
-            pop_en = 1; 
+            pop_en = 1;
         end
 
         WRITE_MEM: begin 
-            stall = 1; 
-            M_op = M_WRITE; 
-            mem_data_in = temp; 
-            if (buff_write) begin 
-                push_en = 1; 
-                T_op = T_REMOVE;
-                buffer_data_i = {address, way_data_o}; 
-            end
-            if (!wr_finished) begin 
-                next_state = WRITE_MEM; 
-            end
-            else begin 
+        if (buffer_data_o[((`BLOCK_SIZE*8)+AWIDTH)] && (!(mem_ovwr))) begin 
                 next_state = ACTIVE; 
+        end
+        else begin 
+                stall = 1; 
+                M_op = M_WRITE; 
+                mem_data_in = mem_ovwr ? temp : buffer_data_o[(`BLOCK_SIZE*8)-1:0]; 
+                mem_addr_in = mem_ovwr ? read_address : buffer_data_o[((`BLOCK_SIZE*8)+AWIDTH)-1:(`BLOCK_SIZE*8)];
+                if (buff_write) begin 
+                    push_en = 1; 
+                    T_op = T_REMOVE;
+                    buffer_data_i = {address, way_data_o}; 
+                end
+                if (!wr_finished) begin 
+                    next_state = WRITE_MEM; 
+                end
+                else begin 
+                    next_state = ACTIVE; 
+                end
             end
         end
 

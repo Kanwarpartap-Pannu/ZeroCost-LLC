@@ -10,18 +10,18 @@
 `include "constants.svh"
 
 module memory_controller #(
-    parameter int AWIDTH = $clog2(`MEM_DEPTH),
+    parameter int AWIDTH = 32,
     parameter int DWIDTH = 32
 )(
     input logic reset,
     input logic clk,
     input logic [AWIDTH-1:0] addr,
     input logic [1:0] M_op, 
-    input logic [DWIDTH-1:0] data_in,
+    input logic [((`BLOCK_SIZE*8)-1):0] data_in,
 
     output logic ready_out, 
     output logic wr_finished, 
-    output logic [DWIDTH-1:0] data_out
+    output logic [(`BLOCK_SIZE*8)-1:0] data_out
 ); 
 
 
@@ -31,7 +31,6 @@ module memory_controller #(
 logic read_en;
 logic write_en;
 logic [((`BLOCK_SIZE*8)-1):0] mem_out; 
-logic [((`BLOCK_SIZE*8)-1):0] mem_store;
 logic [AWIDTH-1:0] store_address;  
 logic request;
 memory #(
@@ -43,7 +42,7 @@ memory #(
     .rst(reset),
     .addr_i(address),
     .addr_dat(addr),
-    .data_dat(mem_store), 
+    .data_dat(data_in), 
     .read_en_i(read_en),
     .read_en_dat(read_en), // controls for data memory 
     .write_en_dat(write_en),
@@ -56,7 +55,6 @@ memory #(
 );
 
 assign data_out = mem_out; 
-assign mem_store = data_in; 
 
 // STATES 
 parameter IDLE = 0, READING = 1, WRITE_BACK = 2; 

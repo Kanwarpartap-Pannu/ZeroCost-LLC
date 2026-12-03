@@ -5,21 +5,21 @@
 
 module writeback_buffer #( 
 	parameter int DEPTH = 8, 
-	parameter int DWIDTH = 32, 
+	parameter int DWIDTH = (`BLOCK_SIZE*8), 
 	parameter int AWIDTH = 32
 	)(
 	input logic clk, 
 	input logic reset, 
 
-	input logic [(DWIDTH+AWIDTH)-1:0] data_i, 
+	input logic [((`BLOCK_SIZE*8)+AWIDTH)-1:0] data_i, 
 	input logic push_en, 
 	input logic pop_en, 
 	input logic [AWIDTH-1:0] search_addr, 
 
 	output logic drain_rq, 
-	output logic [(DWIDTH)-1:0] search_data_o, 
+	output logic [((`BLOCK_SIZE*8))-1:0] search_data_o, 
 	output logic found, 
-	output logic [(DWIDTH+AWIDTH)-1:0] data_o, 
+	output logic [((`BLOCK_SIZE*8)+AWIDTH):0] data_o, 
 	output logic data_valid, 
 	output logic full
 	
@@ -27,7 +27,7 @@ module writeback_buffer #(
 
 
 // FIFO Buffer 
-logic [(DWIDTH+AWIDTH):0] fifo_buffer [0:DEPTH-1];
+logic [((`BLOCK_SIZE*8)+AWIDTH):0] fifo_buffer [0:DEPTH-1];
 
 // Pointers 
 parameter int POINTER_BITS = $clog2(DEPTH);
@@ -92,7 +92,7 @@ always_ff @(posedge clk) begin
 
 	else begin 
 		if (push_en && pop_en) begin 
-			fifo_buffer[found_entry][DWIDTH+AWIDTH] <= 1; 
+			fifo_buffer[found_entry][(`BLOCK_SIZE*8)+AWIDTH] <= 1; 
 			data_o <= 0;
 			data_valid <= 0;  
 		end
@@ -110,7 +110,7 @@ always_ff @(posedge clk) begin
 			if (!empty) begin
 			    data_o <= fifo_buffer[head[POINTER_BITS-1:0]];
 			    head <= head+1;
-			    fifo_buffer[head[POINTER_BITS-1:0]][DWIDTH+AWIDTH] <= 1; 
+			    fifo_buffer[head[POINTER_BITS-1:0]][(`BLOCK_SIZE*8)+AWIDTH] <= 1; 
 			    data_valid <= 1; 
 			end
 			else begin 

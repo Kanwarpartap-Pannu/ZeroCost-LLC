@@ -1,15 +1,15 @@
 [*]
 [*] GTKWave Analyzer v3.4.0 (w)1999-2022 BSI
-[*] Fri Oct 16 14:40:34 2026
+[*] Wed Dec  2 23:50:27 2026
 [*]
 [dumpfile] "/Users/kanwarpannu/Desktop/PROJECTS/ZeroCostLLC/ZeroCost-LLC/sim/sim_out/cache.vcd"
-[dumpfile_mtime] "Thu Oct 15 22:18:04 2026"
-[dumpfile_size] 54487
+[dumpfile_mtime] "Wed Dec  2 22:41:56 2026"
+[dumpfile_size] 44337
 [savefile] "/Users/kanwarpannu/Desktop/PROJECTS/ZeroCostLLC/ZeroCost-LLC/sim/sim_out/cache.gtkw"
-[timestart] 288
+[timestart] 65
 [size] 1716 1018
 [pos] 12 63
-*-3.000000 303 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+*-2.000000 72 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 [markername] AA
 [markername] BB
 [markername] CC
@@ -38,124 +38,167 @@
 [markername] ZZ
 [treeopen] cache_tb.
 [treeopen] cache_tb.cache.
-[treeopen] cache_tb.cache.tag1.
+[treeopen] cache_tb.cache.mem1.
 [sst_width] 255
-[signals_width] 471
+[signals_width] 362
 [sst_expanded] 1
 [sst_vpaned_height] 295
 @28
 cache_tb.cache.clk
-@22
-cache_tb.cache.address[15:0]
-@28
 cache_tb.cache.requester[0]
-cache_tb.cache.op[2:0]
+cache_tb.cache.stall
 @22
-cache_tb.cache.tag_i[11:0]
+cache_tb.cache.address[31:0]
 @28
 cache_tb.cache.set_i[0]
 @22
+cache_tb.cache.store_data[63:0]
+@c00022
+cache_tb.cache.way_data_o[63:0]
+@28
+(0)cache_tb.cache.way_data_o[63:0]
+(1)cache_tb.cache.way_data_o[63:0]
+(2)cache_tb.cache.way_data_o[63:0]
+(3)cache_tb.cache.way_data_o[63:0]
+(4)cache_tb.cache.way_data_o[63:0]
+(5)cache_tb.cache.way_data_o[63:0]
+(6)cache_tb.cache.way_data_o[63:0]
+(7)cache_tb.cache.way_data_o[63:0]
+(8)cache_tb.cache.way_data_o[63:0]
+(9)cache_tb.cache.way_data_o[63:0]
+(10)cache_tb.cache.way_data_o[63:0]
+(11)cache_tb.cache.way_data_o[63:0]
+(12)cache_tb.cache.way_data_o[63:0]
+(13)cache_tb.cache.way_data_o[63:0]
+(14)cache_tb.cache.way_data_o[63:0]
+(15)cache_tb.cache.way_data_o[63:0]
+(16)cache_tb.cache.way_data_o[63:0]
+(17)cache_tb.cache.way_data_o[63:0]
+(18)cache_tb.cache.way_data_o[63:0]
+(19)cache_tb.cache.way_data_o[63:0]
+(20)cache_tb.cache.way_data_o[63:0]
+(21)cache_tb.cache.way_data_o[63:0]
+(22)cache_tb.cache.way_data_o[63:0]
+(23)cache_tb.cache.way_data_o[63:0]
+(24)cache_tb.cache.way_data_o[63:0]
+(25)cache_tb.cache.way_data_o[63:0]
+(26)cache_tb.cache.way_data_o[63:0]
+(27)cache_tb.cache.way_data_o[63:0]
+(28)cache_tb.cache.way_data_o[63:0]
+(29)cache_tb.cache.way_data_o[63:0]
+(30)cache_tb.cache.way_data_o[63:0]
+(31)cache_tb.cache.way_data_o[63:0]
+(32)cache_tb.cache.way_data_o[63:0]
+(33)cache_tb.cache.way_data_o[63:0]
+(34)cache_tb.cache.way_data_o[63:0]
+(35)cache_tb.cache.way_data_o[63:0]
+(36)cache_tb.cache.way_data_o[63:0]
+(37)cache_tb.cache.way_data_o[63:0]
+(38)cache_tb.cache.way_data_o[63:0]
+(39)cache_tb.cache.way_data_o[63:0]
+(40)cache_tb.cache.way_data_o[63:0]
+(41)cache_tb.cache.way_data_o[63:0]
+(42)cache_tb.cache.way_data_o[63:0]
+(43)cache_tb.cache.way_data_o[63:0]
+(44)cache_tb.cache.way_data_o[63:0]
+(45)cache_tb.cache.way_data_o[63:0]
+(46)cache_tb.cache.way_data_o[63:0]
+(47)cache_tb.cache.way_data_o[63:0]
+(48)cache_tb.cache.way_data_o[63:0]
+(49)cache_tb.cache.way_data_o[63:0]
+(50)cache_tb.cache.way_data_o[63:0]
+(51)cache_tb.cache.way_data_o[63:0]
+(52)cache_tb.cache.way_data_o[63:0]
+(53)cache_tb.cache.way_data_o[63:0]
+(54)cache_tb.cache.way_data_o[63:0]
+(55)cache_tb.cache.way_data_o[63:0]
+(56)cache_tb.cache.way_data_o[63:0]
+(57)cache_tb.cache.way_data_o[63:0]
+(58)cache_tb.cache.way_data_o[63:0]
+(59)cache_tb.cache.way_data_o[63:0]
+(60)cache_tb.cache.way_data_o[63:0]
+(61)cache_tb.cache.way_data_o[63:0]
+(62)cache_tb.cache.way_data_o[63:0]
+(63)cache_tb.cache.way_data_o[63:0]
+@1401200
+-group_end
+@28
+cache_tb.cache.op[2:0]
+@c00022
+cache_tb.cache.tag1.T_op[3:0]
+@28
+(0)cache_tb.cache.tag1.T_op[3:0]
+(1)cache_tb.cache.tag1.T_op[3:0]
+(2)cache_tb.cache.tag1.T_op[3:0]
+(3)cache_tb.cache.tag1.T_op[3:0]
+@1401200
+-group_end
+@28
+cache_tb.cache.set_i[0]
+@c00022
+cache_tb.cache.tag_i[27:0]
+@28
+(0)cache_tb.cache.tag_i[27:0]
+(1)cache_tb.cache.tag_i[27:0]
+(2)cache_tb.cache.tag_i[27:0]
+(3)cache_tb.cache.tag_i[27:0]
+(4)cache_tb.cache.tag_i[27:0]
+(5)cache_tb.cache.tag_i[27:0]
+(6)cache_tb.cache.tag_i[27:0]
+(7)cache_tb.cache.tag_i[27:0]
+(8)cache_tb.cache.tag_i[27:0]
+(9)cache_tb.cache.tag_i[27:0]
+(10)cache_tb.cache.tag_i[27:0]
+(11)cache_tb.cache.tag_i[27:0]
+(12)cache_tb.cache.tag_i[27:0]
+(13)cache_tb.cache.tag_i[27:0]
+(14)cache_tb.cache.tag_i[27:0]
+(15)cache_tb.cache.tag_i[27:0]
+(16)cache_tb.cache.tag_i[27:0]
+(17)cache_tb.cache.tag_i[27:0]
+(18)cache_tb.cache.tag_i[27:0]
+(19)cache_tb.cache.tag_i[27:0]
+(20)cache_tb.cache.tag_i[27:0]
+(21)cache_tb.cache.tag_i[27:0]
+(22)cache_tb.cache.tag_i[27:0]
+(23)cache_tb.cache.tag_i[27:0]
+(24)cache_tb.cache.tag_i[27:0]
+(25)cache_tb.cache.tag_i[27:0]
+(26)cache_tb.cache.tag_i[27:0]
+(27)cache_tb.cache.tag_i[27:0]
+@1401200
+-group_end
+@28
+cache_tb.cache.hit
+cache_tb.cache.tag1.victim[2:0]
+cache_tb.cache.tag1.next_rs[0]
+cache_tb.cache.tag1.has_cre[1:0]
+cache_tb.cache.tag1.hit_way_tag[2:0]
+@22
+cache_tb.cache.tag1.tag_array[0][4][32:0]
+cache_tb.cache.tag1.tag_metadata[0][4][3:0]
+cache_tb.cache.data1.cache_line_i[63:0]
+@28
+cache_tb.cache.data1.D_op[1:0]
+@22
 cache_tb.cache.curr_state[3:0]
 @28
-cache_tb.cache.tag1.relocate_ctrl
-cache_tb.cache.hit
-cache_tb.cache.tag1.hit_set[0]
-cache_tb.cache.tag1.hit_way[1:0]
-cache_tb.cache.ready_out
+cache_tb.cache.tag1.victim_set[0]
+cache_tb.cache.tag1.victim_way[2:0]
+cache_tb.cache.tag1.set_out[0]
+cache_tb.cache.tag1.way_out[1:0]
 @22
 cache_tb.cache.temp[63:0]
 @28
-cache_tb.cache.tag1.free_way[1:0]
-@c00022
-cache_tb.cache.tag1.data_metadata[0][1][5:0]
-@28
-(0)cache_tb.cache.tag1.data_metadata[0][1][5:0]
-(1)cache_tb.cache.tag1.data_metadata[0][1][5:0]
-(2)cache_tb.cache.tag1.data_metadata[0][1][5:0]
-(3)cache_tb.cache.tag1.data_metadata[0][1][5:0]
-(4)cache_tb.cache.tag1.data_metadata[0][1][5:0]
-(5)cache_tb.cache.tag1.data_metadata[0][1][5:0]
-@1401200
--group_end
-@28
-cache_tb.cache.data1.D_op[1:0]
-cache_tb.cache.tag1.victim_set[0]
-cache_tb.cache.tag1.victim_way[1:0]
-cache_tb.cache.tag1.victim[1:0]
-@c00022
-cache_tb.cache.tag1.data_metadata[0][0][5:0]
-@28
-(0)cache_tb.cache.tag1.data_metadata[0][0][5:0]
-(1)cache_tb.cache.tag1.data_metadata[0][0][5:0]
-(2)cache_tb.cache.tag1.data_metadata[0][0][5:0]
-(3)cache_tb.cache.tag1.data_metadata[0][0][5:0]
-(4)cache_tb.cache.tag1.data_metadata[0][0][5:0]
-(5)cache_tb.cache.tag1.data_metadata[0][0][5:0]
-@1401200
--group_end
-@28
-cache_tb.cache.tag1.replace_way_tag[1:0]
-@c00022
-cache_tb.cache.tag1.tag_array[0][3][15:0]
-@28
-(0)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(1)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(2)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(3)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(4)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(5)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(6)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(7)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(8)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(9)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(10)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(11)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(12)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(13)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(14)cache_tb.cache.tag1.tag_array[0][3][15:0]
-(15)cache_tb.cache.tag1.tag_array[0][3][15:0]
-@1401200
--group_end
-@c00022
-cache_tb.cache.tag1.tag_array[0][1][15:0]
-@28
-(0)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(1)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(2)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(3)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(4)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(5)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(6)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(7)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(8)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(9)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(10)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(11)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(12)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(13)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(14)cache_tb.cache.tag1.tag_array[0][1][15:0]
-(15)cache_tb.cache.tag1.tag_array[0][1][15:0]
-@1401200
--group_end
+cache_tb.cache.tag1.next_rs[0]
+cache_tb.cache.tag1.cre_way[2:0]
+cache_tb.cache.tag1.has_cre[1:0]
+@22
+cache_tb.cache.tag1.q[8:0]
 @28
 cache_tb.cache.tag1.evict_ctrl
 @22
-cache_tb.cache.tag1.q[4:0]
-@28
-cache_tb.cache.tag1.sharer_mask[1:0]
-@22
-cache_tb.cache.tag1.T_op[3:0]
-@28
-cache_tb.cache.tag1.has_cre[1:0]
-cache_tb.cache.tag1.search_set[0]
-cache_tb.cache.tag1.empty_found
-cache_tb.cache.tag1.cre_found
-cache_tb.cache.tag1.empty_way[1:0]
-cache_tb.cache.tag1.cre_way[1:0]
-@22
-cache_tb.cache.wr_buffer1.head[3:0]
-cache_tb.cache.wr_buffer1.tail[3:0]
-cache_tb.cache.wr_buffer1.fifo_buffer[0][64:0]
-cache_tb.cache.wr_buffer1.fifo_buffer[1][64:0]
+cache_tb.cache.tag1.CAPACITY[31:0]
+cache_tb.cache.tag1.data_metadata[1][0][7:0]
 [pattern_trace] 1
 [pattern_trace] 0

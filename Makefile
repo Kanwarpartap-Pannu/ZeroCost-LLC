@@ -10,13 +10,13 @@ MEM_PATH_STR          ?= \"$(abspath $(MEM_PATH))\"
 MEM_DEPTH ?= 65536
 
 # CACHE Parameters 
-CACHE_SIZE ?= 32 
+CACHE_SIZE ?= 64	 
 BLOCK_SIZE ?= 8
 NUM_SETS ?= $(shell echo $$(( $(CACHE_SIZE) / ($(BLOCK_SIZE) * $(WAYS)) )))
-WAYS ?= 2
+WAYS ?= 4
 CORE_COUNT ?= 2
 PRIV_CAP ?= 2
-LLC_CAP ?= 4
+LLC_CAP ?= 8
 
 VERILATOR_FLAGS = \
     -DMEM_DEPTH=$(MEM_DEPTH) \
@@ -48,7 +48,19 @@ run_uvm:
 run: 
 	verilator --binary $(VERILATOR_FLAGS) --top-module cache_tb -f sim/simconfig/verilator.f > sim/sim_out/run.log 2>&1
 	./obj_dir/Vcache_tb
-# Pulling up Waveforms with saved scopes 
+# Pulling up Waveforms with saved scopes
+#
+make rand:
+	python test/golden_model.py
+	make run TEST=rand_mem
+make rand7:
+	python test/golden_model.py 944748927
+	make run TEST=rand_mem
+# Run the random test over many seeds and report pass/fail per seed
+# usage: make regress N=50   or   make regress SEEDS="1 2 3"
+N ?= 20
+regress:
+	python test/regress.py -n $(N) $(if $(SEEDS),--seeds $(SEEDS))
 wave: 
 	gtkwave sim/sim_out/cache.vcd sim/sim_out/cache.gtkw
 
